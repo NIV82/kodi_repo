@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 
+import io
+import json
 import os
 import sys
 import time
@@ -240,6 +242,7 @@ class Lostfilm:
             'Поиск':'search_color',
             'Расписание':'schedule_color',
             'Избранное':'favorites_color',
+            'История просмотра':'history_color',
             'Новинки':'new_color',
             'Все сериалы':'serials_color',
             'Фильмы':'movies_color',
@@ -775,6 +778,8 @@ class Lostfilm:
                         image=os.path.join(plugin_dir, 'resources', 'media', 'schedule.png'))
         self.create_line(title=self.colorize('Избранное'), params={'mode': 'favorites_part'},
                         image=os.path.join(plugin_dir, 'resources', 'media', 'fav.png'))
+        self.create_line(title=self.colorize('История просмотра'), params={'mode': 'history_part'},
+                        image=os.path.join(plugin_dir, 'resources', 'media', 'history.png'))
         self.create_line(title=self.colorize('Новинки'), params={'mode': 'common_part'},
                         image=os.path.join(plugin_dir, 'resources', 'media', 'new.png'))
         self.create_line(title=self.colorize('Фильмы'), params={'mode': 'films_part'},
@@ -1077,6 +1082,245 @@ class Lostfilm:
         xbmcplugin.endOfDirectory(handle, succeeded=True)
         return
 #========================#========================#========================#
+    def history_path(self):
+        return os.path.join(addon_data_dir, 'history.json')
+#========================#========================#========================#
+    def read_history(self):
+        history_path = self.history_path()
+
+        if not os.path.isfile(history_path):
+            return []
+
+        try:
+            with io.open(history_path, 'r', encoding='utf-8') as read_file:
+                history = json.load(read_file)
+
+            if isinstance(history, list):
+                return history
+        except:
+            pass
+
+        return []
+#========================#========================#========================#
+    def save_history(self, history):
+        history_path = self.history_path()
+        temp_path = '{}.tmp'.format(history_path)
+
+        try:
+            with io.open(temp_path, 'w', encoding='utf-8') as write_file:
+                write_file.write(json.dumps(history, ensure_ascii=False))
+
+            try:
+                os.replace(temp_path, history_path)
+            except:
+                try:
+                    os.remove(history_path)
+                except:
+                    pass
+                os.rename(temp_path, history_path)
+        except:
+            pass
+
+        return
+#========================#========================#========================#
+    def add_history(self, serial_id=None, se_code=None, episode_title=None):
+        if serial_id is None:
+            serial_id = self.params.get('id', '')
+        if se_code is None:
+            se_code = self.params.get('param', '')
+        if episode_title is None:
+            episode_title = self.params.get('title', '')
+
+        serial_id = str(serial_id).strip()
+        se_code = str(se_code).strip()
+        episode_title = episode_title or ''
+        try:
+            episode_title = episode_title.strip()
+        except:
+            pass
+
+        if not serial_id or not se_code or se_code.endswith('999'):
+            return
+
+        is_movie = False
+        try:
+            is_movie = bool(self.database.obtain_is_movie(serial_id))
+        except:
+            is_movie = False
+
+        serial_title = serial_id
+        try:
+            title_ru = self.database.obtain_title_ru(serial_id)
+            if title_ru:
+                serial_title = title_ru
+        except:
+            pass
+
+        history = self.read_history()
+
+        # Если серия уже была в истории, сохраняем её название и
+        # поднимаем запись наверх с новым временем просмотра.
+        saved_title = ''
+        for item in history:
+            if str(item.get('se_code', '')) == se_code:
+                saved_title = item.get('episode_title', '')
+                break
+
+        if not episode_title:
+            episode_title = saved_title
+
+        history = [item for item in history if str(item.get('se_code', '')) != se_code]
+        history.insert(0, {
+            'serial_id': serial_id,
+            'se_code': se_code,
+            'serial_title': serial_title,
+            'episode_title': episode_title,
+            'is_movie': is_movie,
+            'timestamp': int(time.time())
+            })
+
+        try:
+            history_limit = int(addon.getSetting('history_limit'))
+        except:
+            history_limit = 100
+
+        if history_limit > 0:
+            history = history[:history_limit]
+
+        self.save_history(history)
+        return
+#========================#========================#========================#
+    def exec_history_part(self):
+        xbmcplugin.setContent(handle, 'episodes')
+
+        action = self.params.get('param', '')
+
+        if action == 'clear':
+            self.save_history([])
+            dialog.notification(heading='LostFilm', message='История просмотра очищена', icon=icon, time=2000, sound=False)
+        elif action == 'delete':
+            history_id = self.params.get('history_id', self.params.get('id', ''))
+            history = self.read_history()
+            history = [item for item in history if str(item.get('se_code', '')) != str(history_id)]
+            self.save_history(history)
+            dialog.notification(heading='LostFilm', message='Удалено из истории', icon=icon, time=1500, sound=False)
+
+        history = self.read_history()
+
+        if not history:
+            self.context_menu = [
+                ('Очистить историю', 'Container.Update("plugin://plugin.niv.lostfilm/?mode=history_part&param=clear")')
+            ]
+            self.create_line(title=u'[COLOR=dimgray]История просмотра пуста[/COLOR]', folder=False)
+            xbmcplugin.endOfDirectory(handle, succeeded=True)
+            return
+
+        for item in history:
+            try:
+                serial_id = str(item.get('serial_id', ''))
+                se_code = str(item.get('se_code', ''))
+
+                if not se_code:
+                    continue
+
+                is_movie = bool(item.get('is_movie', False))
+                serial_title = item.get('serial_title', '') or serial_id
+                episode_title = item.get('episode_title', '') or ''
+
+                try:
+                    title_ru = self.database.obtain_title_ru(serial_id)
+                    if title_ru:
+                        serial_title = title_ru
+                except:
+                    pass
+
+                image_id = se_code[:len(se_code)-6]
+                try:
+                    db_image_id = self.database.obtain_image_id(serial_id)
+                    if db_image_id:
+                        image_id = str(db_image_id)
+                except:
+                    pass
+
+                try:
+                    date_str = time.strftime('%d.%m.%Y %H:%M', time.localtime(float(item.get('timestamp', 0))))
+                except:
+                    date_str = ''
+
+                if is_movie:
+                    label = u'[B]{}[/B]'.format(serial_title)
+                else:
+                    try:
+                        season = int(se_code[len(se_code)-6:len(se_code)-3])
+                        episode = int(se_code[len(se_code)-3:len(se_code)])
+
+                        if season == 999:
+                            season_label = u'[COLOR=blue]S00[/COLOR]'
+                        else:
+                            season_label = u'[COLOR=blue]S{:>02}[/COLOR]'.format(season)
+
+                        label = u'{}{} | [B]{}[/B]'.format(
+                            season_label,
+                            u'[COLOR=lime]E{:>02}[/COLOR]'.format(episode),
+                            serial_title
+                            )
+                    except:
+                        label = u'[B]{}[/B]'.format(serial_title)
+
+                if episode_title and not is_movie:
+                    label = u'{} — {}'.format(label, episode_title)
+
+                if date_str:
+                    label = u'[COLOR=gray]{}[/COLOR] | {}'.format(date_str, label)
+
+                if serial_id and self.database.content_in_db(serial_id):
+                    info = self.create_info_data(
+                        serial_id=serial_id,
+                        se_code=se_code,
+                        is_movie=is_movie,
+                        is_watched=True,
+                        sorttitle=serial_title
+                        )
+                else:
+                    info = self.create_info_data(
+                        serial_id='',
+                        se_code=se_code,
+                        is_movie=is_movie,
+                        is_watched=True,
+                        sorttitle=serial_title
+                        )
+
+                if image_id and image_id != se_code[:len(se_code)-6]:
+                    info['cover'] = self.create_image(
+                        se_code='{}{}'.format(image_id, se_code[len(se_code)-6:]),
+                        ismovie=is_movie
+                        )
+
+                self.context_menu = [
+                    ('Удалить из истории', 'Container.Update("plugin://plugin.niv.lostfilm/?mode=history_part&param=delete&history_id={}")'.format(se_code)),
+                    ('Очистить историю', 'Container.Update("plugin://plugin.niv.lostfilm/?mode=history_part&param=clear")')
+                ]
+
+                if is_movie:
+                    self.context_menu.append(
+                        ('Перейти к Фильму', 'Container.Update("plugin://plugin.niv.lostfilm/?mode=movies_part&id={}&code={}001001")'.format(serial_id, image_id))
+                    )
+                else:
+                    self.context_menu.append(
+                        ('Перейти к Сериалу', 'Container.Update("plugin://plugin.niv.lostfilm/?mode=select_part&id={}&code={}001999")'.format(serial_id, image_id))
+                    )
+
+                params = {'mode': 'play_part', 'id': serial_id, 'param': se_code}
+                if episode_title and not is_movie:
+                    params['title'] = episode_title
+
+                self.create_line(title=label, folder=False, params=params, **info)
+            except:
+                continue
+
+        xbmcplugin.endOfDirectory(handle, succeeded=True)
+        return
+#========================#========================#========================#
     def exec_favorites_part(self):
         if 'serial_id' in self.params:
             post_data = {
@@ -1227,6 +1471,8 @@ class Lostfilm:
                         episode_title = unescape(episode_title).strip()
                         if episode_title:
                             serial_title = u'{}: {}'.format(serial_title, episode_title)
+                    else:
+                        episode_title = ''
 
                     p = int((float(i+1) / len(data_array)) * 100)
                     
@@ -1257,7 +1503,7 @@ class Lostfilm:
                     else:
                         self.context_menu.append(('Перейти к Фильму', 'Container.Update("plugin://plugin.niv.lostfilm/?mode=movies_part&id={}&code={}001001")'.format(serial_id,se_code[:len(se_code)-6])))
 
-                    self.create_line(title=label, folder=False, params={'mode': 'play_part', 'id': serial_id, 'param': se_code}, **info)
+                    self.create_line(title=label, folder=False, params={'mode': 'play_part', 'id': serial_id, 'param': se_code, 'title': episode_title}, **info)
                 except:
                     self.create_line(title='Ошибка обработки строки',
                                      image=os.path.join(plugin_dir, 'resources', 'media', 'error.png'))
@@ -1686,7 +1932,7 @@ class Lostfilm:
                                 ('Обновить медиатеку', 'Container.Update("plugin://plugin.niv.lostfilm/?mode=library_part&param=update_media")')
                             ]
 
-                            self.create_line(title=label, folder=False, params={'mode': 'play_part', 'id': self.params['id'], 'param': se_code}, **info)
+                            self.create_line(title=label, folder=False, params={'mode': 'play_part', 'id': self.params['id'], 'param': se_code, 'title': episode_title}, **info)
                         else:
                             if not atl_names:
 
@@ -1789,14 +2035,20 @@ class Lostfilm:
                         series[i] = x['path'][-1]
 
                 for i in sorted(series, key=series.get):
-                    self.create_line(title=series[i], folder=False, params={'mode': 'torrent_part', 'id': file_name, 'param': i}, **info)
+                    self.create_line(title=series[i], folder=False, params={'mode': 'torrent_part', 'id': file_name, 'param': i, 'serial_id': self.params['id'], 'code': se_code}, **info)
             else:
-                self.create_line(title=torrent['info']['name'], folder=False, params={'mode': 'torrent_part', 'id': file_name, 'param': 0}, **info)
+                self.create_line(title=torrent['info']['name'], folder=False, params={'mode': 'torrent_part', 'id': file_name, 'param': 0, 'serial_id': self.params['id'], 'code': se_code}, **info)
 
         if self.params['param']:
             torrent_file = os.path.join(torrents_dir, self.params['id'])
 
-            self.exec_selector_part(torrent_index=self.params['param'], torrent_url=torrent_file)
+            confirm = self.exec_selector_part(torrent_index=self.params['param'], torrent_url=torrent_file)
+
+            if confirm:
+                self.add_history(
+                    serial_id=self.params.get('serial_id', ''),
+                    se_code=self.params.get('code', '')
+                    )
 
         xbmcplugin.endOfDirectory(handle, succeeded=True)
         return
@@ -2078,6 +2330,8 @@ class Lostfilm:
         confirm = self.exec_selector_part(series_index=serial_episode, torrent_url=torrent_file)
 
         if confirm:
+            self.add_history()
+
             url = '{}ajaxik.php'.format(self.site_url)
             data = {
                 "session": addon.getSetting('user_session'),
