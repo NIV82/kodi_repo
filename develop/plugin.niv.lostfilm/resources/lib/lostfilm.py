@@ -454,8 +454,12 @@ class Lostfilm:
 
         if folder==False:
             li.setProperty('isPlayable', 'true')
+        try:
+            url = '{}?{}'.format(sys.argv[0], urlencode(params))
+        except Exception as e:
+            data_print(e)
 
-        url = '{}?{}'.format(sys.argv[0], urlencode(params))
+        #url = '{}?{}'.format(sys.argv[0], urlencode(params))
 
         #xbmcplugin.addSortMethod(handle, xbmcplugin.SORT_METHOD_LABEL)
 
@@ -1131,6 +1135,8 @@ class Lostfilm:
         if episode_title is None:
             episode_title = self.params.get('title', '')
 
+            episode_title = episode_title.decode('utf-8') if isinstance(episode_title, bytes) else episode_title
+
         serial_id = str(serial_id).strip()
         se_code = str(se_code).strip()
         episode_title = episode_title or ''
@@ -1312,9 +1318,12 @@ class Lostfilm:
 
                 params = {'mode': 'play_part', 'id': serial_id, 'param': se_code}
                 if episode_title and not is_movie:
-                    params['title'] = episode_title
+                    params['title'] = episode_title.encode('utf-8')# if isinstance(episode_title, str) else episode_title
 
                 self.create_line(title=label, folder=False, params=params, **info)
+                #self.create_line(title='111', folder=False, params=params, **info)
+            # except Exception as e:
+            #     data_print(e)
             except:
                 continue
 
@@ -1465,14 +1474,14 @@ class Lostfilm:
                     se_code = data[data.find('episode="')+9:]
                     se_code = se_code[:se_code.find('"')]
 
+                    episode_title = ''
                     if 'alpha">' in data:
                         episode_title = data[data.find('alpha">')+7:]
                         episode_title = episode_title[:episode_title.find('</div>')]
                         episode_title = unescape(episode_title).strip()
+
                         if episode_title:
                             serial_title = u'{}: {}'.format(serial_title, episode_title)
-                    else:
-                        episode_title = ''
 
                     p = int((float(i+1) / len(data_array)) * 100)
                     
@@ -1503,7 +1512,8 @@ class Lostfilm:
                     else:
                         self.context_menu.append(('Перейти к Фильму', 'Container.Update("plugin://plugin.niv.lostfilm/?mode=movies_part&id={}&code={}001001")'.format(serial_id,se_code[:len(se_code)-6])))
 
-                    self.create_line(title=label, folder=False, params={'mode': 'play_part', 'id': serial_id, 'param': se_code, 'title': episode_title}, **info)
+                    #self.create_line(title=label, folder=False, params={'mode': 'play_part', 'id': serial_id, 'param': se_code, 'title': episode_title}, **info)
+                    self.create_line(title=label, folder=False, params={'mode': 'play_part', 'id': serial_id, 'param': se_code, 'title': episode_title.encode('utf-8')}, **info)
                 except:
                     self.create_line(title='Ошибка обработки строки',
                                      image=os.path.join(plugin_dir, 'resources', 'media', 'error.png'))
@@ -1932,7 +1942,7 @@ class Lostfilm:
                                 ('Обновить медиатеку', 'Container.Update("plugin://plugin.niv.lostfilm/?mode=library_part&param=update_media")')
                             ]
 
-                            self.create_line(title=label, folder=False, params={'mode': 'play_part', 'id': self.params['id'], 'param': se_code, 'title': episode_title}, **info)
+                            self.create_line(title=label, folder=False, params={'mode': 'play_part', 'id': self.params['id'], 'param': se_code, 'title': episode_title.encode('utf-8')}, **info)
                         else:
                             if not atl_names:
 
